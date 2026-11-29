@@ -37,7 +37,7 @@ Set by option or environment variable. The last used values are remembered in `/
 |---|---|---|---|
 | `CD_USER` | `--user` | `swn` | User that runs the web page and may eject without a password. |
 | `REMOTE_ADDR` | `--remote` | `60:BE:C4:18:43:90` | Bluetooth address of the Siri Remote (used by `cdpair` and `cdcheck`). |
-| `AUDIO_CARD` | `--card` | `D20` | ALSA card name of the DAC (`aplay -l`, the word after `card N:`). |
+| `AUDIO_CARD` | `--card` | `auto` | DAC to use: `auto` = first USB audio card, or an ALSA card name to prefer (`aplay -l`, the word after `card N:`); if that card is missing, the first USB audio card is used. |
 | `BUTTON_GPIO` | `--gpio` | `17` | BCM number of the eject button. |
 | `RAM_MB` | `--ram` | `900` | RAM disk size. 900 MB holds about 89 minutes of CD audio. |
 
@@ -47,17 +47,18 @@ The button and the remote are always installed. The remote address is not used b
 
 | Item | Purpose |
 |---|---|
-| `cdplay` | On disc insert: reads the table of contents, loads track 1 head first, starts playing, then loads the rest into.RAM |
+| `cdplay` | On disc insert: reads the table of contents, loads track 1 head first, starts playing, then loads the rest into RAM. |
 | `cdtag` | MusicBrainz lookup (title, artist, cover) and file tags. |
 | `cdeject` | Stops everything, empties RAM, ejects. |
 | `cdui` | Web page and API on port 80. |
 | `cdbutton` | Eject button on the GPIO pin. |
 | `cdremote` | Siri Remote: Click/Play-Pause toggle, Right next, Left previous, Back stop, Siri eject. |
 | `cdpair`, `cdcheck` | Pairing helper and the checker. |
-| `cdverify`, `cdcompare` .| Diagnostics for checking loaded audio against the disc |
-| udev rules | **SuperDrive wake-up command** (`sg_raw ... EA 00 00 00 00 00 01`, without it the drive will not pull the disc in) and "start `cdplay` when a disc is read". |
-| `/etc/mpd.conf` | Music directory = RAM disk, ALSA output to the audio device. |
-| fstab line | The RAM disk `/run/cdmem.` |
+| `cdverify`, `cdcompare` | Diagnostics for checking loaded audio against the disc. |
+| `cddac` | Picks the DAC each time MPD starts (and when a USB DAC is plugged in) and writes MPD's output to `/run/swn-core/mpd-output.conf`. |
+| udev rules | **SuperDrive wake-up command** (`sg_raw ... EA 00 00 00 00 00 01`, without it the drive will not pull the disc in) "start `cdplay` when a disc is read", and "re-pick the DAC when a USB audio device is plugged in". |
+| `/etc/mpd.conf` | Music directory = RAM disk; the ALSA output comes from `cddac` (included from `/run/swn-core/mpd-output.conf`). |
+| fstab line | The RAM disk `/run/cdmem`. |
 | sudoers rule | Lets your user run `cdeject` without a password. |
 
 ## Rules
@@ -81,7 +82,7 @@ The button and the remote are always installed. The remote address is not used b
 
 - **Disc is not pulled in:** the wake-up rule did not run. Unplug and replug the drive, or run `sudo sg_raw /dev/sr0 EA 00 00 00 00 00 01`. Check `lsusb` for `05ac:1500`.
 - **Nothing plays / MPD error:** `journalctl -u mpd -b`, and make sure the buffer is still 4096.
-- **No sound card:** `aplay -l`; if the card has a different name, reinstall with `--card NAME`.
+- **No sound / Play does nothing:** `aplay -l` and `mpc status`. `cat /run/swn-core/mpd-output.conf` shows which card MPD uses; after plugging in a DAC, `sudo systemctl restart mpd`.
 - **No title or cover:** MusicBrainz may be down; it retries three times. The disc plays anyway as Track 01…
 - **Slow load:** the drive speed varies from disc to disc; check `sudo systemctl status cdplay` and `journalctl -u cdplay -b`.
 - **Button does nothing:** `systemctl status cdbutton`, check the GPIO number and wiring.

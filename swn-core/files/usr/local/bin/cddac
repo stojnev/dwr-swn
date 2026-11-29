@@ -1,0 +1,34 @@
+#!/bin/bash
+[ -r /etc/swn-core.conf ] && . /etc/swn-core.conf
+: "${AUDIO_CARD:=auto}"
+OUT=/run/swn-core/mpd-output.conf
+
+pick() {
+    if [ "$AUDIO_CARD" != auto ] && [ -e "/proc/asound/$AUDIO_CARD" ]; then echo "$AUDIO_CARD"; return; fi
+    for c in /proc/asound/card[0-9]*; do
+        [ -e "$c/usbid" ] && [ -d "$c/pcm0p" ] && { cat "$c/id"; return; }
+    done
+}
+
+card=$(pick)
+if [ -n "$card" ]; then
+    dev="hw:CARD=$card,DEV=0"; note="card $card"
+elif [ "$AUDIO_CARD" != auto ]; then
+    dev="hw:CARD=$AUDIO_CARD,DEV=0"; note="card $AUDIO_CARD (NOT PRESENT - no USB DAC found)"
+else
+    dev="default"; note="no USB DAC found, using the ALSA default"
+fi
+
+new=$(printf '# Written by cddac at every MPD start - do not edit. Selected: %s\naudio_output {\n    type        "alsa"\n    name        "AudioDevice"\n    device      "%s"\n    mixer_type  "none"\n}' "$note" "$dev")
+mkdir -p "${OUT%/*}"
+changed=0
+if [ "$(cat "$OUT" 2>/dev/null)" != "$new" ]; then
+    printf '%s\n' "$new" > "$OUT.tmp" && chmod 644 "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
+    changed=1
+fi
+echo "cddac: $note"
+
+if [ "${1:-}" = --hotplug ] && [ "$changed" = 1 ]; then
+    systemctl try-restart mpd.service && echo "cddac: MPD restarted"
+fi
+exit 0

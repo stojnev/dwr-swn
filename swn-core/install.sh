@@ -13,8 +13,10 @@
 #                                      allowed to eject.            [swn]
 #     REMOTE_ADDR    --remote AA:BB:.. Bluetooth address of the Siri Remote.
 #                                                         [60:BE:C4:18:43:90]
-#     AUDIO_CARD  --card NAME       ALSA card name of the DAC (see
-#                                      "aplay -l", the word after "card N:") [D20]
+#     AUDIO_CARD     --card NAME|auto  DAC to use: "auto" = first USB audio
+#                                      card, or an ALSA card name to prefer
+#                                      ("aplay -l", the word after "card N:").
+#                                                                   [auto]
 #     BUTTON_GPIO    --gpio N          BCM GPIO number of the eject button.
 #                                      17 = physical pin 11.        [17]
 #     RAM_MB         --ram N           Size of the RAM disk in MB.   [900]
@@ -56,7 +58,7 @@ fi
 # ---- defaults ---------------------------------------------------------------
 : "${CD_USER:=swn}"
 : "${REMOTE_ADDR:=60:BE:C4:18:43:90}"
-: "${AUDIO_CARD:=D20}"
+: "${AUDIO_CARD:=auto}"
 : "${BUTTON_GPIO:=17}"
 : "${RAM_MB:=900}"
 : "${IDLE_IMAGE:=}"
@@ -167,6 +169,7 @@ if [ -n "$ONLY" ]; then
     if [ -z "$STAGE" ]; then
         case "$ONLY" in
             cdui|cdbutton|cdremote) systemctl restart "$ONLY" && echo "  restarted $ONLY" ;;
+            cddac) systemctl restart mpd && echo "  restarted mpd" ;;
             cdplay) echo "  cdplay takes effect at the next disc insert (not restarted: it may be loading now)" ;;
             *) echo "  no service to restart" ;;
         esac
@@ -203,11 +206,13 @@ put 755 /usr/local/bin/cdcompare < "$SRC/files/usr/local/bin/cdcompare"
 put 755 /usr/local/bin/cdpair < "$SRC/files/usr/local/bin/cdpair"
 
 put 755 /usr/local/bin/cdcheck < "$SRC/files/usr/local/bin/cdcheck"
+put 755 /usr/local/bin/cddac < "$SRC/files/usr/local/bin/cddac"
 
 # =============================================================================
 say "4/9  udev rules"
 put 644 /etc/udev/rules.d/98-cdplay.rules < "$SRC/files/etc/udev/rules.d/98-cdplay.rules"
 put 644 /etc/udev/rules.d/99-superdrive.rules < "$SRC/files/etc/udev/rules.d/99-superdrive.rules"
+put 644 /etc/udev/rules.d/97-cddac.rules < "$SRC/files/etc/udev/rules.d/97-cddac.rules"
 
 # =============================================================================
 say "5/9  Permission to eject without a password (for $CD_USER)"
@@ -238,6 +243,7 @@ fi
 # =============================================================================
 say "7/9  MPD configuration"
 put 644 /etc/mpd.conf < "$SRC/files/etc/mpd.conf"
+put 644 /etc/systemd/system/mpd.service.d/cddac.conf < "$SRC/files/etc/systemd/system/mpd.service.d/cddac.conf"
 
 # =============================================================================
 say "8/9  Services"

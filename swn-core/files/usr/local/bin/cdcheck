@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks every part of the player. Usage: cdcheck   (run with sudo for the full set)
 [ -r /etc/swn-core.conf ] && . /etc/swn-core.conf
-: "${CD_USER:=swn}" "${AUDIO_CARD:=D20}" "${RAM_MB:=900}" "${BUTTON_GPIO:=17}"
+: "${CD_USER:=swn}" "${AUDIO_CARD:=auto}" "${RAM_MB:=900}" "${BUTTON_GPIO:=17}"
 FAIL=0; WARN=0
 ok()   { printf '  PASS  %s\n' "$*"; }
 bad()  { printf '  FAIL  %s\n' "$*"; FAIL=$((FAIL+1)); }
@@ -14,7 +14,7 @@ echo; echo "Programs"
 for c in mpd mpc cdparanoia eject sg_raw bluetoothctl btmon aplay lsusb curl python3; do
     chk "command $c" command -v $c
 done
-for s in cdplay cdtag cdeject cdbutton cdremote cdui cdverify cdcompare cdpair; do
+for s in cdplay cdtag cdeject cdbutton cdremote cdui cdverify cdcompare cdpair cddac; do
     chk "/usr/local/bin/$s executable" test -x /usr/local/bin/$s
 done
 chk "python gpiozero importable" python3 -c 'import gpiozero'
@@ -34,7 +34,8 @@ chk "user $CD_USER exists" id "$CD_USER"
 echo; echo "Drive"
 if lsusb 2>/dev/null | grep -qi '05ac:1500'; then ok "SuperDrive on USB (05ac:1500)"; else bad "SuperDrive not seen on USB"; fi
 if [ -e /dev/sr0 ]; then ok "/dev/sr0 exists"; else warn "/dev/sr0 missing (drive asleep? unplug and replug it)"; fi
-if lsusb 2>/dev/null | grep -qi '28d4:0008'; then ok "Audio Device on USB (28d4:0008)"; else warn "Audio Device USB ID 28d4:0008 not seen"; fi
+usbdacs=$(for c in /proc/asound/card[0-9]*; do [ -e "$c/usbid" ] && cat "$c/id"; done | xargs)
+[ -n "$usbdacs" ] && ok "USB audio device: $usbdacs" || bad "no USB audio device (aplay -l)"
 
 echo; echo "RAM disk"
 if mountpoint -q /run/cdmem; then
@@ -51,11 +52,23 @@ echo; echo "MPD and audio"
 chk "mpd.conf music_directory is /run/cdmem" grep -qE '^music_directory[[:space:]]+"/run/cdmem"' /etc/mpd.conf
 chk "mpd.conf audio_buffer_size is 4096 (do not raise it)" grep -qE '^audio_buffer_size[[:space:]]+"4096"' /etc/mpd.conf
 chk "mpd.conf has no state_file" bash -c '! grep -q "^state_file" /etc/mpd.conf'
-chk "mpd.conf output uses card $AUDIO_CARD" grep -q "hw:CARD=$AUDIO_CARD,DEV=0" /etc/mpd.conf
-if aplay -l 2>/dev/null | grep -q "card [0-9]*: $AUDIO_CARD "; then ok "ALSA card $AUDIO_CARD present"; else bad "ALSA card $AUDIO_CARD not present (aplay -l)"; fi
+chk "mpd.conf takes the output from cddac" grep -qE '^include_optional[[:space:]]+"/run/swn-core/mpd-output.conf"' /etc/mpd.conf
+chk "mpd runs cddac before it starts" grep -q 'ExecStartPre=+/usr/local/bin/cddac' /etc/systemd/system/mpd.service.d/cddac.conf
+chk "udev: USB DAC plug-in rule" grep -q 'cddac --hotplug' /etc/udev/rules.d/97-cddac.rules
+card=$(sed -n 's/.*"hw:CARD=\([^,]*\),DEV=0".*/\1/p' /run/swn-core/mpd-output.conf 2>/dev/null)
+if [ -z "$card" ]; then
+    bad "MPD has no DAC (see /run/swn-core/mpd-output.conf); plug it in, then: sudo systemctl restart mpd"
+elif aplay -l 2>/dev/null | grep -q "card [0-9]*: $card "; then
+    ok "MPD plays to card $card"
+    [ "$AUDIO_CARD" = auto ] || [ "$AUDIO_CARD" = "$card" ] || warn "preferred card $AUDIO_CARD not present, using $card"
+else
+    bad "MPD is set to card $card, which is not present (aplay -l); then: sudo systemctl restart mpd"
+fi
 chk "mpd answers (mpc status)" mpc status
-rate=$(grep -h 'rate:' /proc/asound/$AUDIO_CARD/pcm0p/sub0/hw_params 2>/dev/null)
-[ -n "$rate" ] && ok "DAC currently open: $(tr '\n' ' ' < /proc/asound/$AUDIO_CARD/pcm0p/sub0/hw_params | cut -c1-70)" || echo "  info  DAC idle (hw_params shows while playing)"
+err=$(mpc status 2>/dev/null | grep '^ERROR')
+[ -z "$err" ] && ok "MPD reports no playback error" || bad "MPD $err"
+rate=$(grep -h 'rate:' /proc/asound/$card/pcm0p/sub0/hw_params 2>/dev/null)
+[ -n "$card" ] && [ -n "$rate" ] && ok "DAC currently open: $(tr '\n' ' ' < /proc/asound/$card/pcm0p/sub0/hw_params | cut -c1-70)" || echo "  info  DAC idle (hw_params shows while playing)"
 
 echo; echo "Services"
 for u in mpd bluetooth cdui cdbutton cdremote; do
