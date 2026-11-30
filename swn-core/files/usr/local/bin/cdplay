@@ -7,6 +7,7 @@ OPTS="-q -Z"      # remove -Z for verified (slower, safer) reads
 HEAD_MIN=4500     # minimum head length in sectors (60 s)
 SS=2352           # bytes per sector
 TAG=/usr/local/bin/cdtag
+BUF_S=24          # seconds of audio MPD decodes ahead (audio_buffer_size 4096 KB)
 
 log() { echo "$(date +%T.%N | cut -c1-12) $*"; }
 msf() { local f=$1; printf "%d:%02d.%02d" $((f/4500)) $(((f%4500)/75)) $((f%75)); }
@@ -15,6 +16,38 @@ add() { mpc update --wait >/dev/null; mpc add "$1" >/dev/null; }
 read_into() {
   cdparanoia $OPTS -r -d $DEV "$1" - | \
     dd of="$2" bs=1M iflag=fullblock oflag=seek_bytes seek=$3 conv=notrunc status=none
+}
+# true once the rest of a track can be read before playback could catch up with it,
+# even if the track started playing right now.  $1 file, $2 data offset, $3 sectors, $4 read start
+ahead() {
+  local sz; sz=$(stat -c %s "$1" 2>/dev/null) || return 1
+  awk -v w=$((sz-$2)) -v t=$(($3*SS)) -v now=$EPOCHREALTIME -v t0=$4 -v buf=$BUF_S 'BEGIN {
+    el = now - t0; if (w <= 0 || el <= 0) exit 1
+    left = (t - w) / (w / el)          # seconds still to read, at the speed so far
+    exit !(1.5*left + 5 < w/176400 - buf) }'
+}
+# read track $1 ($2 sectors); hand it to MPD as soon as ahead() says it is safe,
+# and keep reading the rest while it plays
+stream() {
+  local i=$1 S=$2 f OFF RP T0 added=0
+  f=$(printf "%s/track%02d.wav" $DIR $i)
+  OFF=$($TAG header $WORK/meta.json $i $S $f.part)
+  T0=$EPOCHREALTIME
+  read_into "$i" $f.part $OFF & RP=$!
+  while kill -0 $RP 2>/dev/null; do
+    sleep 1
+    if [ $added = 0 ] && ahead $f.part $OFF $S $T0; then
+      mv $f.part $f; add "$(basename $f)"; added=1; log "track $i playable"
+    fi
+  done
+  if wait $RP; then
+    [ $added = 1 ] || { mv $f.part $f; add "$(basename $f)"; }
+    log "track $i ready"
+  elif [ $added = 1 ]; then
+    log "track $i read FAILED (already queued, may end early)"
+  else
+    rm -f $f.part; log "track $i read FAILED"
+  fi
 }
 
 mpc stop >/dev/null; mpc clear >/dev/null
@@ -52,14 +85,7 @@ if [ "$H" -lt "$L1" ]; then
 fi
 
 for i in $(seq 2 $N); do
-  S=$(echo "$TOC" | awk -v t="$i." '$1==t {print $2}')
-  f=$(printf "%s/track%02d.wav" $DIR $i)
-  OFF=$($TAG header $WORK/meta.json $i $S $f.part)
-  if read_into "$i" $f.part $OFF; then
-    mv $f.part $f; add "$(basename $f)"; log "track $i ready"
-  else
-    rm -f $f.part; log "track $i read FAILED"
-  fi
+  stream $i "$(echo "$TOC" | awk -v t="$i." '$1==t {print $2}')"
 done
 log "done"
 exit 0

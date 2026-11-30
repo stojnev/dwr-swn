@@ -113,6 +113,7 @@ function render() {
   if (!S) { title = "\u00a0"; }
   else if (S.offline) { title = "Offline"; }
   else if (S.state === "stop" && S.loaded === 0) { title = S.loading ? "Reading disc\u2026" : "No disc"; }
+  else if (S.state === "stop" && S.pending) { title = "Reading disc\u2026"; }
   else if (S.state === "stop") { title = "Stopped"; meta = "Press play"; }
   else {
     title = S.title; artist = S.artist; album = S.album;
@@ -306,6 +307,8 @@ KEEP_PLAYING = False       # True: keep the current track playing while the next
 PENDING = None             # playlist position (0-based) we are waiting for
 PENDING_T = 0.0
 PENDING_MAX = 300          # give up waiting after this many seconds
+LOCK = threading.RLock()   # guards PENDING
+USER_ACTS = 0              # counts button presses, so a Stop is never taken for a run-out
 
 
 def ntracks():
@@ -325,6 +328,11 @@ def cancel_pending():
 
 
 def do_next():
+    with LOCK:
+        _do_next()
+
+
+def _do_next():
     global PENDING, PENDING_T
     st = mpd("status")
     loaded = int(st.get("playlistlength", 0))
@@ -347,19 +355,49 @@ def do_next():
 def status():
     global PENDING
     d = _status_base()
-    if PENDING is not None:
-        if d["loaded"] > PENDING:
-            mpd("play %d" % PENDING)
-            PENDING = None
-            d = _status_base()
-        elif (not d["loading"]) or time.time() - PENDING_T > PENDING_MAX:
-            PENDING = None
-    d["pending"] = PENDING + 1 if PENDING is not None else 0
+    with LOCK:
+        if PENDING is not None:
+            if d["loaded"] > PENDING:
+                mpd("play %d" % PENDING)
+                PENDING = None
+                d = _status_base()
+            elif (not d["loading"]) or time.time() - PENDING_T > PENDING_MAX:
+                PENDING = None
+        d["pending"] = PENDING + 1 if PENDING is not None else 0
     d["remote"] = dict(REMOTE)
     return d
 
 
+def runout_loop():
+    """While the disc is still being read, playback can reach the end of the queue before
+    the next track is in it. MPD then stops; wait for that track and play it."""
+    global PENDING, PENDING_T
+    prev, seen = None, 0
+    while True:
+        time.sleep(0.5)
+        try:
+            st = mpd("status")
+            now = {"state": st.get("state"), "loaded": int(st.get("playlistlength", 0)),
+                   "pos": int(st.get("song", -1)), "elapsed": num(st.get("elapsed")) or 0,
+                   "duration": num(st.get("duration")) or 0}
+            with LOCK:
+                if (PENDING is None and prev and seen == USER_ACTS
+                        and prev["state"] == "play" and now["state"] == "stop"
+                        and prev["pos"] == prev["loaded"] - 1 and now["loaded"] >= prev["loaded"]
+                        and prev["duration"] and prev["elapsed"] >= prev["duration"] - 3
+                        and prev["pos"] + 1 < (ntracks() or 0) and loader_active()):
+                    PENDING, PENDING_T = prev["pos"] + 1, time.time()
+                waiting = PENDING is not None
+            if waiting:
+                status()                       # plays the track as soon as it is queued
+            prev, seen = now, USER_ACTS
+        except Exception:
+            prev = None
+
+
 def act(name, q):
+    global USER_ACTS
+    USER_ACTS += 1
     if name == "toggle":
         cancel_pending()
         s = mpd("status").get("state")
@@ -433,4 +471,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=remote_loop, daemon=True).start()
+    threading.Thread(target=runout_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
