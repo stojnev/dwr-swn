@@ -52,7 +52,7 @@ The button and the remote are always installed. The remote address is not used b
 | `cdeject` | Stops everything, empties RAM, ejects. |
 | `cdui` | Web page and API on port 80. |
 | `cdbutton` | Eject button on the GPIO pin. |
-| `cdremote` | Siri Remote: Click/Play-Pause toggle, Right next, Left previous, Back stop, Siri eject. |
+| `cdremote` | Siri Remote: Play-Pause toggle, Click stop, Right next, Left previous, Back restarts the current track, Siri eject. |
 | `cdpair`, `cdcheck` | Pairing helper and the checker. |
 | `cdverify`, `cdcompare` | Diagnostics for checking loaded audio against the disc. |
 | `cddac` | Picks the DAC each time MPD starts (and when a USB DAC is plugged in) and writes MPD's output to `/run/swn-core/mpd-output.conf`. |
@@ -75,7 +75,7 @@ The button and the remote are always installed. The remote address is not used b
 3. `findmnt /run/cdmem` shows `tmpfs`.
 4. A track change is gapless.
 5. The button ejects, and `ls /run/cdmem` is empty afterwards.
-6. Siri Remote: Click toggles, Right = next, Left = previous, Back = stop, Siri button = eject.
+6. Siri Remote: Play/Pause toggles, Click = stop, Right = next, Left = previous, Back = start of the current track, Siri button = eject.
 7. Reboot, then check 2–6 again.
 
 ## Troubleshooting

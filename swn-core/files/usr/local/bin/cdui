@@ -114,7 +114,7 @@ function render() {
   else if (S.offline) { title = "Offline"; }
   else if (S.state === "stop" && S.loaded === 0) { title = S.loading ? "Reading disc\u2026" : "No disc"; }
   else if (S.state === "stop" && S.pending) { title = "Reading disc\u2026"; }
-  else if (S.state === "stop") { title = "Stopped"; meta = "Press play"; }
+  else if (S.state === "stop") { title = "Stopped"; meta = "Press Play"; }
   else {
     title = S.title; artist = S.artist; album = S.album;
     meta = (S.state === "pause" ? "Paused " : "Playing ") + S.track + " of " + S.total;
@@ -352,6 +352,21 @@ def _do_next():
         mpd("next")
 
 
+def do_restart():
+    """Back to 0:00 of the track that is playing or paused; never to the previous track.
+    A pause stays a pause. Waiting for a skipped-to track is cancelled and the current
+    track plays again from the start. Stopped: nothing to restart."""
+    with LOCK:
+        st = mpd("status")
+        if st.get("state") not in ("play", "pause"):
+            return
+        resume = PENDING is not None and st["state"] == "pause"   # paused only by a skip
+        cancel_pending()
+        mpd("seekcur 0")
+        if resume:
+            mpd("pause 0")
+
+
 def status():
     global PENDING
     d = _status_base()
@@ -407,6 +422,8 @@ def act(name, q):
     elif name == "prev":
         cancel_pending()
         mpd("previous")
+    elif name == "restart":
+        do_restart()
     elif name == "stop":
         cancel_pending()
         mpd("stop")
@@ -472,4 +489,4 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=remote_loop, daemon=True).start()
     threading.Thread(target=runout_loop, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()   
