@@ -235,6 +235,116 @@ poll(); setInterval(poll, 1000); setInterval(render, 250);
 </script></body></html>"""
 
 
+COVER_PAGE = r"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>s&#373;n Cover</title>
+<style>
+:root{--bg:#000;--fg:#e8e4dc;--dim:#8f8b84;--line:#2a2a2a;--pad:clamp(20px,4vmin,56px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);overflow:hidden;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+#page{position:fixed;inset:0;padding:var(--pad);display:flex;gap:calc(var(--pad) * 1.15);align-items:center}
+#art{flex:none;width:min(calc(100vh - var(--pad) * 2),58vw);aspect-ratio:1;border-radius:6px;background:#0d0d0d;
+  box-shadow:0 20px 60px rgba(0,0,0,.6);object-fit:cover;display:block}
+#art.none{visibility:hidden}
+#info{flex:1;min-width:0;position:relative;align-self:stretch;display:flex;flex-direction:column;justify-content:center}
+#bgimg{position:absolute;right:calc(var(--pad) * -1);bottom:calc(var(--pad) * -1);height:85%;max-width:120%;
+  object-fit:contain;object-position:right bottom;opacity:.081;pointer-events:none;z-index:-1}
+#title{font-size:clamp(1.8rem,4.4vw,3.2rem);font-weight:600;line-height:1.12;margin:0;overflow-wrap:anywhere}
+#artist{font-size:clamp(1.15rem,2.6vw,1.9rem);margin:.35em 0 0}
+#album{font-size:clamp(1rem,2vw,1.45rem);color:var(--dim);margin:.3em 0 0}
+#meta{font-size:clamp(.95rem,1.7vw,1.25rem);color:var(--dim);margin:1.4em 0 0;min-height:1.3em}
+.loading{color:#ff453a}
+#prog{margin-top:clamp(28px,5vh,56px)}
+#rail{position:relative;height:4px;background:var(--line);border-radius:2px}
+#fill{position:absolute;left:0;top:0;height:100%;width:0;background:var(--fg);border-radius:2px}
+#times{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--dim);
+  font-size:clamp(1.2rem,2.3vw,1.7rem);margin-top:.4em}
+#idle{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px;text-align:center}
+#idle img{max-width:min(80vw,520px);max-height:80vh;object-fit:contain}
+#idle .t{display:none;color:var(--dim);font-size:1.6rem;letter-spacing:.08em}
+#idle.noimg img{display:none}
+#idle.noimg .t{display:block}
+#idle .s{color:var(--dim);font-size:1.1rem;min-height:1.3em}
+body.idle #page{display:none}
+body.idle #idle{display:flex}
+@media (orientation:portrait){
+  #page{flex-direction:column;align-items:stretch;justify-content:flex-start}
+  #art{width:100%;max-height:62vh;width:min(100%,62vh);align-self:center}
+  #info{justify-content:flex-start;flex:1}
+  #bgimg{height:70%}
+}
+</style></head>
+<body class="idle">
+<div id="idle"><img src="/api/idle" alt="" onerror="document.getElementById('idle').classList.add('noimg')"><span class="t">s&#373;n Memory Transport</span><span class="s" id="idlemsg"></span></div>
+<div id="page">
+  <img id="art" class="none" alt="">
+  <div id="info">
+    <img id="bgimg" src="/api/idle" alt="" onerror="this.style.display='none'">
+    <h1 id="title">&nbsp;</h1>
+    <p id="artist"></p>
+    <p id="album"></p>
+    <div id="meta"></div>
+    <div id="prog"><div id="rail"><div id="fill"></div></div>
+      <div id="times"><span id="el">0:00</span><span id="du">0:00</span></div></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let fails = 0, S = null, t0 = 0;
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+async function poll() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error("status " + r.status);
+    S = await r.json(); t0 = performance.now(); fails = 0;
+  } catch (e) { if (++fails >= 3) S = { offline: true }; }
+  render();
+}
+function elapsedNow() {
+  if (!S || S.elapsed == null) return 0;
+  let e = S.elapsed + (S.state === "play" ? (performance.now() - t0) / 1000 : 0);
+  if (S.duration) e = Math.min(e, S.duration);
+  return e;
+}
+function render() {
+  const live = S && !S.offline && (S.state === "play" || S.state === "pause");
+  document.body.classList.toggle("idle", !live);
+  let idleMsg = "";
+  if (S && S.offline) idleMsg = "Offline";
+  else if (S && (S.pending || (S.loading && S.loaded === 0))) idleMsg = "Reading disc\u2026";
+  else if (S && S.state === "stop" && S.loaded > 0) idleMsg = "Stopped";
+  $("idlemsg").textContent = idleMsg;
+  if (!live) return;
+  const art = $("art");
+  if (S.cover && S.loaded > 0) {
+    const src = "/api/cover?v=" + S.cover;
+    if (art.getAttribute("src") !== src) { art.onload = () => art.classList.remove("none"); art.onerror = () => art.classList.add("none"); art.setAttribute("src", src); }
+  } else { art.removeAttribute("src"); art.classList.add("none"); }
+  $("title").textContent = S.title || "\u00a0";
+  $("artist").textContent = S.artist || "";
+  $("album").textContent = S.album || "";
+  const m = $("meta");
+  m.textContent = (S.state === "pause" ? "Paused " : "Playing ") + S.track + " of " + S.total;
+  let lt = "";
+  if (S.pending) lt = "Loading track " + S.pending + "\u2026";
+  else if (S.loading && S.loaded > 0) lt = "Loading " + S.loaded + " of " + S.total;
+  if (lt) { m.append(" \u00b7 "); const sp = document.createElement("span"); sp.className = "loading"; sp.textContent = lt; m.appendChild(sp); }
+  const el = elapsedNow(), du = S.duration || 0;
+  $("fill").style.width = (du ? el / du * 100 : 0).toFixed(2) + "%";
+  $("el").textContent = fmt(el);
+  $("du").textContent = fmt(du);
+}
+poll(); setInterval(poll, 1000); setInterval(render, 250);
+</script></body></html>"""
+
+
 def mpd_pairs(cmd):
     with socket.create_connection(MPD, timeout=3) as s:
         r = s.makefile("r", encoding="utf-8", errors="replace", newline="\n")
@@ -606,6 +716,8 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         if p == "/":
             self._send(200, INDEX, "text/html")
+        elif p in ("/cover", "/cover/"):
+            self._send(200, COVER_PAGE, "text/html")
         elif p == "/api/status":
             try:
                 self._send(200, json.dumps(status()))

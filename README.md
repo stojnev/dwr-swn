@@ -48,9 +48,21 @@ Source code and installation scripts are in the ```swn-core``` folder, along a s
 
 sŵn features a browser based interface that allows for basic playback controls.
 
+The interface is accessible on the default HTTP port on the local IP of the Pi, or ```swn.local```.
+
 ![playback](https://raw.githubusercontent.com/stojnev/dwr-swn/refs/heads/main/photographs/swn-ui-playback-loading.png)
 
 ![playback](https://raw.githubusercontent.com/stojnev/dwr-swn/refs/heads/main/photographs/swn-ui-playback-playing-low-battery.png)
+
+![playback](https://raw.githubusercontent.com/stojnev/dwr-swn/refs/heads/main/photographs/swn-ui-playback-playing-interface-picker.png)
+
+There is also an alternate display for a larger screen showcasing the cover art with minimal information.
+
+The alternate display is accessible on ```swn.local/cover```.
+
+
+![playback](https://raw.githubusercontent.com/stojnev/dwr-swn/refs/heads/main/photographs/swn-ui-playback-playing-cover.png)
+
 
 An additional control layer is possible via the use of an Apple Siri remote, with standard mapping and the Siri button performing the eject routine.
 
