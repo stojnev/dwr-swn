@@ -1,14 +1,41 @@
 #!/bin/bash
+# Picks the DAC for MPD and writes /run/swn-core/mpd-output.conf (included by /etc/mpd.conf).
+# Runs before every MPD start (mpd.service.d/cddac.conf), and with --hotplug when a
+# USB sound card is plugged in (97-cddac.rules); MPD is then restarted if the choice changed.
+# Order: the card picked on the web page (/var/lib/swn-core/dac), then AUDIO_CARD from
+# /etc/swn-core.conf, then the first USB audio card. A card that is not plugged in is skipped.
+#   cddac --set NAME|auto   pick a card (the web page does this); restarts MPD if needed.
+#                           Refused while music plays or is paused, or while a disc loads.
 [ -r /etc/swn-core.conf ] && . /etc/swn-core.conf
 : "${AUDIO_CARD:=auto}"
 OUT=/run/swn-core/mpd-output.conf
+CHOICE=/var/lib/swn-core/dac
+
+usb_card() { [ -n "$1" ] && [ -e "/proc/asound/$1/usbid" ] && [ -d "/proc/asound/$1/pcm0p" ]; }
 
 pick() {
+    local want; want=$(cat "$CHOICE" 2>/dev/null)
+    if usb_card "$want"; then echo "$want"; return; fi
     if [ "$AUDIO_CARD" != auto ] && [ -e "/proc/asound/$AUDIO_CARD" ]; then echo "$AUDIO_CARD"; return; fi
     for c in /proc/asound/card[0-9]*; do
         [ -e "$c/usbid" ] && [ -d "$c/pcm0p" ] && { cat "$c/id"; return; }
     done
 }
+
+if [ "${1:-}" = --set ]; then
+    name=${2:-}
+    if [ "$name" != auto ] && { ! [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || ! usb_card "$name"; }; then
+        echo "cddac: no USB DAC named '$name'" >&2; exit 2
+    fi
+    if mpc status 2>/dev/null | grep -qE '^\[(playing|paused)\]'; then
+        echo "cddac: stop playback first" >&2; exit 3
+    fi
+    if systemctl is-active --quiet cdplay; then
+        echo "cddac: the disc is still loading" >&2; exit 3
+    fi
+    mkdir -p "${CHOICE%/*}"
+    if [ "$name" = auto ]; then rm -f "$CHOICE"; else echo "$name" > "$CHOICE"; fi
+fi
 
 card=$(pick)
 if [ -n "$card" ]; then
@@ -28,7 +55,10 @@ if [ "$(cat "$OUT" 2>/dev/null)" != "$new" ]; then
 fi
 echo "cddac: $note"
 
-if [ "${1:-}" = --hotplug ] && [ "$changed" = 1 ]; then
-    systemctl try-restart mpd.service && echo "cddac: MPD restarted"
+if [ "$changed" = 1 ]; then
+    case "${1:-}" in
+        --hotplug) systemctl try-restart mpd.service && echo "cddac: MPD restarted" ;;
+        --set)     systemctl restart mpd.service && echo "cddac: MPD restarted" ;;
+    esac
 fi
 exit 0

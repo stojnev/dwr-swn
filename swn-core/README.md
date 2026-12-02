@@ -37,7 +37,7 @@ Set by option or environment variable. The last used values are remembered in `/
 |---|---|---|---|
 | `CD_USER` | `--user` | `swn` | User that runs the web page and may eject without a password. |
 | `REMOTE_ADDR` | `--remote` | `60:BE:C4:18:43:90` | Bluetooth address of the Siri Remote (used by `cdpair` and `cdcheck`). |
-| `AUDIO_CARD` | `--card` | `auto` | DAC to use: `auto` = first USB audio card, or an ALSA card name to prefer (`aplay -l`, the word after `card N:`); if that card is missing, the first USB audio card is used. |
+| `AUDIO_CARD` | `--card` | `auto` | DAC to use: `auto` = first USB audio card, or an ALSA card name to prefer (`aplay -l`, the word after `card N:`); if that card is missing, the first USB audio card is used. A DAC picked on the web page comes first. |
 | `BUTTON_GPIO` | `--gpio` | `17` | BCM number of the eject button. |
 | `RAM_MB` | `--ram` | `900` | RAM disk size. 900 MB holds about 89 minutes of CD audio. |
 
@@ -55,11 +55,11 @@ The button and the remote are always installed. The remote address is not used b
 | `cdremote` | Siri Remote: Play-Pause toggle, Click stop, Right next, Left previous, Back restarts the current track, Siri eject. |
 | `cdpair`, `cdcheck` | Pairing helper and the checker. |
 | `cdverify`, `cdcompare` | Diagnostics for checking loaded audio against the disc. |
-| `cddac` | Picks the DAC each time MPD starts (and when a USB DAC is plugged in) and writes MPD's output to `/run/swn-core/mpd-output.conf`. |
+| `cddac` | Picks the DAC each time MPD starts (and when a USB DAC is plugged in) and writes MPD's output to `/run/swn-core/mpd-output.conf`. `cddac --set NAME\|auto` switches to another DAC (the web page's Output menu uses it); the choice is kept in `/var/lib/swn-core/dac`. |
 | udev rules | **SuperDrive wake-up command** (`sg_raw ... EA 00 00 00 00 00 01`, without it the drive will not pull the disc in) "start `cdplay` when a disc is read", and "re-pick the DAC when a USB audio device is plugged in". |
 | `/etc/mpd.conf` | Music directory = RAM disk; the ALSA output comes from `cddac` (included from `/run/swn-core/mpd-output.conf`). |
 | fstab line | The RAM disk `/run/cdmem`. |
-| sudoers rule | Lets your user run `cdeject` without a password. |
+| sudoers rules | Let your user run `cdeject` and `cddac --set` without a password. |
 
 ## Rules
 
@@ -75,14 +75,15 @@ The button and the remote are always installed. The remote address is not used b
 3. `findmnt /run/cdmem` shows `tmpfs`.
 4. A track change is gapless.
 5. The button ejects, and `ls /run/cdmem` is empty afterwards.
-6. Siri Remote: Play/Pause toggles, Click = stop, Right = next, Left = previous, Back = start of the current track, Siri button = eject.
-7. Reboot, then check 2–6 again.
+6. Output menu at the bottom of the page: greyed out while playing or paused; after Stop, pick another DAC and Play continues from the track you stopped on.
+7. Siri Remote: Play/Pause toggles, Click = stop, Right = next, Left = previous, Back = start of the current track, Siri button = eject.
+8. Reboot, then check 2–7 again.
 
 ## Troubleshooting
 
 - **Disc is not pulled in:** the wake-up rule did not run. Unplug and replug the drive, or run `sudo sg_raw /dev/sr0 EA 00 00 00 00 00 01`. Check `lsusb` for `05ac:1500`.
 - **Nothing plays / MPD error:** `journalctl -u mpd -b`, and make sure the buffer is still 4096.
-- **No sound / Play does nothing:** `aplay -l` and `mpc status`. `cat /run/swn-core/mpd-output.conf` shows which card MPD uses; after plugging in a DAC, `sudo systemctl restart mpd`.
+- **No sound / Play does nothing:** `aplay -l` and `mpc status`. `cat /run/swn-core/mpd-output.conf` shows which card MPD uses; after plugging in a DAC, `sudo systemctl restart mpd`. The Output menu can only switch while playback is stopped and the disc has finished loading: switching restarts MPD.
 - **No title or cover:** MusicBrainz may be down; it retries three times. The disc plays anyway as Track 01…
 - **Slow load:** the drive speed varies from disc to disc; check `sudo systemctl status cdplay` and `journalctl -u cdplay -b`.
 - **Button does nothing:** `systemctl status cdbutton`, check the GPIO number and wiring.

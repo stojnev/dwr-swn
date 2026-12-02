@@ -24,8 +24,10 @@ echo; echo "Rules and permissions"
 chk "udev: SuperDrive wake-up rule" grep -q 'sg_raw %N EA 00 00 00 00 00 01' /etc/udev/rules.d/99-superdrive.rules
 chk "udev: disc-change rule starts cdplay" grep -q 'unit=cdplay' /etc/udev/rules.d/98-cdplay.rules
 chk "sudoers file valid" visudo -cf /etc/sudoers.d/cdeject
+chk "sudoers file for the DAC picker valid" visudo -cf /etc/sudoers.d/cddac
 if [ "$(id -u)" -eq 0 ]; then
     chk "$CD_USER may run cdeject without a password" sudo -n -l -U "$CD_USER" /usr/local/bin/cdeject
+    chk "$CD_USER may pick the DAC without a password" sudo -n -l -U "$CD_USER" /usr/local/bin/cddac --set auto
 else
     warn "run with sudo to check the sudoers rule for $CD_USER"
 fi

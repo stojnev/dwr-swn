@@ -56,6 +56,13 @@ body.idle #bgimg{display:none}
 .wrap{position:relative;z-index:1}
 html,body{overflow-x:hidden}
 .loading{color:#ff453a}
+#out{display:flex;justify-content:center;align-items:center;gap:8px;margin:1.3rem 0 0;font-size:.9rem;color:var(--dim)}
+body.idle #out{position:fixed;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));z-index:2;margin:0;padding:0 16px}
+#out[hidden]{display:none}
+#out select{appearance:none;-webkit-appearance:none;background:none;border:1px solid var(--line);border-radius:6px;color:var(--fg);font:inherit;padding:4px 10px;max-width:60vw;text-overflow:ellipsis;cursor:pointer}
+#out select:disabled{color:var(--dim);border-color:transparent;cursor:default;opacity:1;pointer-events:none}
+#out select option{background:#111;color:var(--fg)}
+#outwhy{color:#ff453a}
 </style></head>
 <body class="idle">
 <div id="idle"><img id="idleimg" src="/api/idle" alt="" onerror="document.getElementById('idle').classList.add('noimg')"><span class="t">s&#373;n Memory Transport</span></div>
@@ -80,6 +87,7 @@ html,body{overflow-x:hidden}
     <button id="ejectbtn" aria-label="Eject"><svg viewBox="0 0 24 24"><path d="M5 17h14v2H5zm7-12L5.33 15h13.34z"/></svg></button>
   </div>
   <div id="remote" title="Remote battery" hidden><svg viewBox="0 0 28 14"><rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect id="rfill" x="3" y="3" width="19" height="8" rx="1" fill="currentColor"/><rect x="25" y="4.5" width="2.5" height="5" rx="1" fill="currentColor"/></svg><span id="rpct"></span></div>
+  <div id="out" hidden><span>Output</span><span id="outbox"><select id="dac" aria-label="Output (DAC)"></select></span><span id="outwhy"></span></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -149,7 +157,49 @@ function render() {
     $("rfill").setAttribute("width", rb > 0 ? Math.max(1, Math.round(19 * rb / 100)) : 0);
     R.classList.toggle("low", rb < 20);
   }
+  renderDac();
 }
+
+let dacBusy = false, dacMsg = "", dacMsgTimer = null, dacKey = "";
+function dacSay(msg) {
+  dacMsg = msg; clearTimeout(dacMsgTimer);
+  dacMsgTimer = setTimeout(() => { dacMsg = ""; renderDac(); }, 4000);
+  renderDac();
+}
+function renderDac() {
+  const O = $("out"), D = S && !S.offline ? S.dac : null;
+  const home = document.body.classList.contains("idle") ? document.body : $("remote").parentNode;
+  if (O.parentNode !== home) home.appendChild(O);     // below the battery line; at the bottom on the idle screen
+  if (!D && !dacBusy) { O.hidden = true; return; }
+  O.hidden = false;
+  const sel = $("dac");
+  if (D && !dacBusy) {
+    const opts = [["auto", "Automatic" + (D.choice === "auto" && D.current ? " (" + D.current + ")" : "")]];
+    for (const c of D.cards) opts.push([c.id, c.name]);
+    if (D.choice !== "auto" && !D.cards.some(c => c.id === D.choice)) opts.push([D.choice, D.choice + " (not connected)"]);
+    if (!D.cards.length) opts[0][1] = "No USB DAC";
+    const key = JSON.stringify(opts) + D.choice;
+    if (key !== dacKey && document.activeElement !== sel) {
+      sel.innerHTML = "";
+      for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); }
+      sel.value = D.choice; dacKey = key;
+    }
+    sel.disabled = !D.can || !D.cards.length;
+  }
+  $("outwhy").textContent = dacBusy ? "Switching\u2026" : dacMsg;
+}
+$("dac").onchange = async () => {
+  const card = $("dac").value;
+  dacBusy = true; dacKey = ""; $("dac").disabled = true; renderDac();
+  let err = "";
+  try {
+    const r = await fetch("/api/dac?card=" + encodeURIComponent(card), { method: "POST" });
+    if (!r.ok) { try { err = (await r.json()).error; } catch (e) {} err = err || ("Error " + r.status); }
+  } catch (e) { err = "No answer from the player"; }
+  dacBusy = false;
+  if (err) dacSay(err);
+  poll();
+};
 
 $("play").onclick = () => act("toggle");
 $("prev").onclick = () => act("prev");
@@ -185,12 +235,12 @@ poll(); setInterval(poll, 1000); setInterval(render, 250);
 </script></body></html>"""
 
 
-def mpd(cmd):
+def mpd_pairs(cmd):
     with socket.create_connection(MPD, timeout=3) as s:
         r = s.makefile("r", encoding="utf-8", errors="replace", newline="\n")
         r.readline()                                   # greeting: "OK MPD x.y.z"
         s.sendall((cmd + "\n").encode("utf-8"))
-        out = {}
+        out = []
         for line in r:
             line = line.rstrip("\n")
             if line == "OK":
@@ -198,8 +248,12 @@ def mpd(cmd):
             if line.startswith("ACK"):
                 raise RuntimeError(line)
             k, _, v = line.partition(": ")
-            out[k] = v
+            out.append((k, v))
     raise RuntimeError("MPD closed the connection")
+
+
+def mpd(cmd):
+    return dict(mpd_pairs(cmd))
 
 
 def num(x):
@@ -380,6 +434,7 @@ def status():
                 PENDING = None
         d["pending"] = PENDING + 1 if PENDING is not None else 0
     d["remote"] = dict(REMOTE)
+    d["dac"] = dac_info(d["state"], d["loading"])
     return d
 
 
@@ -410,13 +465,112 @@ def runout_loop():
             prev = None
 
 
+# ---- DAC picker: the web page lists the USB DACs and switches MPD to another one ----
+ASOUND = "/proc/asound"
+DAC_OUT = "/run/swn-core/mpd-output.conf"     # written by cddac
+DAC_CHOICE = "/var/lib/swn-core/dac"          # the card picked here ("auto" = no file)
+RESUME = None              # (queue position, MPD playlist version) to play after a switch
+
+
+class Refused(Exception):
+    pass
+
+
+def _read(path):
+    try:
+        return open(path, encoding="utf-8", errors="replace").read().strip()
+    except OSError:
+        return ""
+
+
+def dac_cards():
+    names = {}
+    for ln in _read(ASOUND + "/cards").splitlines():   # " 1 [D20  ]: USB-Audio - TOPPING D20"
+        if "]:" in ln and "[" in ln:
+            cid = ln.split("[", 1)[1].split("]", 1)[0].strip()
+            names[cid] = ln.split("]:", 1)[1].split(" - ", 1)[-1].strip()
+    cards = []
+    try:
+        entries = sorted(os.listdir(ASOUND))
+    except OSError:
+        entries = []
+    for e in entries:
+        d = os.path.join(ASOUND, e)
+        if e.startswith("card") and e[4:].isdigit() and os.path.exists(d + "/usbid") and os.path.isdir(d + "/pcm0p"):
+            cid = _read(d + "/id")
+            if cid:
+                cards.append({"id": cid, "name": names.get(cid) or cid})
+    return cards
+
+
+def dac_info(state, loading):
+    out = _read(DAC_OUT)
+    cur = out.split('"hw:CARD=', 1)[1].split(",", 1)[0] if '"hw:CARD=' in out else ""
+    why = ""
+    if state != "stop":
+        why = "Stop playback to change the output"
+    elif loading:
+        why = "Wait until the disc has finished loading"
+    return {"cards": dac_cards(), "current": cur, "choice": _read(DAC_CHOICE) or "auto",
+            "can": not why, "why": why}
+
+
+def wait_mpd(sec):
+    end = time.time() + sec
+    while True:
+        try:
+            return mpd("status")
+        except Exception:
+            if time.time() > end:
+                raise
+            time.sleep(0.3)
+
+
+def set_dac(card):
+    """Switch MPD to another DAC. Only while stopped and not loading: MPD has to restart,
+    which empties its queue, so the queue is put back afterwards."""
+    global RESUME
+    with LOCK:
+        st = mpd("status")
+        if st.get("state") != "stop":
+            raise Refused("Stop playback to change the output")
+        if loader_active():
+            raise Refused("Wait until the disc has finished loading")
+        if card != "auto" and card not in [c["id"] for c in dac_cards()]:
+            raise Refused("That DAC is not connected")
+        files = [v for k, v in mpd_pairs("playlistinfo") if k == "file"]
+        pos = int(st["song"]) if "song" in st else 0
+        cancel_pending()
+        r = subprocess.run(["sudo", "-n", "/usr/local/bin/cddac", "--set", card],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise Refused((r.stderr.strip() or "cddac failed").replace("cddac: ", ""))
+        st = wait_mpd(20)
+        if files and int(st.get("playlistlength", 0)) == 0:       # MPD restarted: refill
+            mpd("update")
+            end = time.time() + 30
+            while "updating_db" in mpd("status") and time.time() < end:
+                time.sleep(0.3)
+            for f in files:
+                mpd('add "%s"' % f.replace("\\", "\\\\").replace('"', '\\"'))
+            if 0 <= pos < len(files):
+                RESUME = (pos, mpd("status").get("playlist"))
+
+
 def act(name, q):
-    global USER_ACTS
+    global USER_ACTS, RESUME
     USER_ACTS += 1
+    resume, RESUME = RESUME, None
     if name == "toggle":
         cancel_pending()
-        s = mpd("status").get("state")
-        mpd("pause 1" if s == "play" else "pause 0" if s == "pause" else "play")
+        st = mpd("status")
+        s = st.get("state")
+        if s == "stop" and resume and resume[1] == st.get("playlist"):
+            mpd("play %d" % resume[0])         # the track that was stopped before a DAC switch
+        else:
+            mpd("pause 1" if s == "play" else "pause 0" if s == "pause" else "play")
+    elif name == "dac":
+        set_dac(q.get("card", [""])[0])
     elif name == "next":
         do_next()
     elif name == "prev":
@@ -479,6 +633,8 @@ class H(BaseHTTPRequestHandler):
         try:
             ok = act(u.path[5:], parse_qs(u.query))
             self._send(200 if ok else 404, "{}")
+        except Refused as e:
+            self._send(409, json.dumps({"error": str(e)}))
         except Exception as e:
             self._send(500, json.dumps({"error": str(e)}))
 
@@ -489,4 +645,4 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=remote_loop, daemon=True).start()
     threading.Thread(target=runout_loop, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()   
+    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever() 

@@ -215,14 +215,16 @@ put 644 /etc/udev/rules.d/99-superdrive.rules < "$SRC/files/etc/udev/rules.d/99-
 put 644 /etc/udev/rules.d/97-cddac.rules < "$SRC/files/etc/udev/rules.d/97-cddac.rules"
 
 # =============================================================================
-say "5/9  Permission to eject without a password (for $CD_USER)"
-put 440 /etc/sudoers.d/cdeject < "$SRC/files/etc/sudoers.d/cdeject"
-if [ -z "$STAGE" ]; then
-    if ! visudo -cf /etc/sudoers.d/cdeject >/dev/null; then
-        rm -f /etc/sudoers.d/cdeject
-        die "generated sudoers file was invalid and has been removed"
+say "5/9  Permission to eject and to pick the DAC without a password (for $CD_USER)"
+for f in cdeject cddac; do
+    put 440 /etc/sudoers.d/$f < "$SRC/files/etc/sudoers.d/$f"
+    if [ -z "$STAGE" ]; then
+        if ! visudo -cf /etc/sudoers.d/$f >/dev/null; then
+            rm -f /etc/sudoers.d/$f
+            die "generated sudoers file $f was invalid and has been removed"
+        fi
     fi
-fi
+done
 
 # =============================================================================
 say "6/9  RAM disk (fstab)"
@@ -307,6 +309,5 @@ Next:
   3. Plug in the SuperDrive and the Audio device, push an audio CD in.
   4. Check everything any time:     sudo cdcheck
 
-Not tested from scratch on a clean Pi: if anything above fails, send me the
-output of 'sudo cdcheck' and 'journalctl -u cdplay -u cdui -u cdremote -b'.
+Not tested from scratch on a clean Pi.
 EOF
