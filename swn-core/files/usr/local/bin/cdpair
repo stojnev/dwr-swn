@@ -1,55 +1,86 @@
 #!/bin/bash
 # Pairs the Siri Remote. Usage: sudo cdpair [BLUETOOTH_ADDRESS]
-# Best effort: if it does not work, pair by hand (see README, "Pairing the remote").
-[ -r /etc/swn-core.conf ] && . /etc/swn-core.conf
-ADDR=${1:-${REMOTE_ADDR:-}}
-[ -n "$ADDR" ] || { echo "no remote address (pass one, or set REMOTE_ADDR in /etc/swn-core.conf)"; exit 1; }
+# Without an address it looks for REMOTE_ADDR from /etc/swn-core.conf, and if that one
+# does not show up, for any device whose name contains "Remote". The address it pairs
+# is saved as REMOTE_ADDR in /etc/swn-core.conf (used by cdcheck and the web page).
+# Best effort: if it does not work, pair by hand (see README, "Remote Pairing").
 [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+CONF=/etc/swn-core.conf
+[ -r "$CONF" ] && . "$CONF"
+ARG=$(printf '%s' "${1:-}" | tr 'a-f' 'A-F')
+ADDR=${ARG:-${REMOTE_ADDR:-}}
+MAC='([0-9A-F]{2}:){5}[0-9A-F]{2}'
+[ -z "$ARG" ] || [[ "$ARG" =~ ^$MAC$ ]] || { echo "not a Bluetooth address: $1"; exit 1; }
 command -v bluetoothctl >/dev/null || { echo "bluetoothctl not installed"; exit 1; }
 
 systemctl is-active --quiet bluetooth || systemctl start bluetooth
 rfkill unblock bluetooth 2>/dev/null
 
-if bluetoothctl info "$ADDR" 2>/dev/null | grep -q 'Paired: yes'; then
+if [ -n "$ADDR" ] && bluetoothctl info "$ADDR" 2>/dev/null | grep -q 'Paired: yes'; then
     echo "$ADDR is already paired."
     bluetoothctl info "$ADDR" | grep -E 'Name|Paired|Trusted|Connected'
     echo "If it does not react, wake it with a button press. To pair again from scratch: bluetoothctl remove $ADDR"
     exit 0
 fi
 
-cat <<EOF
-Pairing $ADDR
+cat <<EOT
+Pairing ${ARG:-the Siri Remote}
 
   Put the remote in pairing mode NOW: hold BACK (<) and VOLUME UP together
   for about 5 seconds, until the remote's light blinks.
 
-Searching for 25 seconds...
-EOF
+Searching for up to 25 seconds...
+EOT
 
+LOG=/tmp/cdpair.log
+PICK=/tmp/cdpair.addr
+: > "$LOG"; rm -f "$PICK"
 {
     echo "power on"
     echo "agent NoInputNoOutput"
     echo "default-agent"
     echo "scan on"
-    sleep 25
-    echo "pair $ADDR"
-    sleep 10
-    echo "trust $ADDR"
-    sleep 2
-    echo "connect $ADDR"
-    sleep 8
+    pick=""
+    for _ in $(seq 25); do
+        sleep 1
+        seen=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -oE "Device $MAC.*")
+        if [ -n "$ADDR" ] && grep -q "Device $ADDR" <<<"$seen"; then pick=$ADDR; break; fi
+        if [ -z "$ARG" ]; then
+            pick=$(grep -iE "Device $MAC .*remote" <<<"$seen" | head -1 | grep -oE "$MAC" | head -1)
+            [ -n "$pick" ] && break
+        fi
+    done
+    if [ -n "$pick" ]; then
+        echo "$pick" > "$PICK"
+        echo "pair $pick"
+        sleep 10
+        echo "trust $pick"
+        sleep 2
+        echo "connect $pick"
+        sleep 8
+    fi
     echo "scan off"
     echo "quit"
-} | bluetoothctl >/tmp/cdpair.log 2>&1
+} | bluetoothctl >>"$LOG" 2>&1
 
 echo
-bluetoothctl info "$ADDR" 2>/dev/null | grep -E 'Name|Paired|Trusted|Connected' || echo "(the remote was not found - see /tmp/cdpair.log)"
+ADDR=$(cat "$PICK" 2>/dev/null)
+if [ -z "$ADDR" ]; then
+    echo "No remote found. Log: $LOG   (is it in pairing mode? or pass the address: sudo cdpair AA:BB:CC:DD:EE:FF)"
+    exit 1
+fi
+bluetoothctl info "$ADDR" 2>/dev/null | grep -E 'Name|Paired|Trusted|Connected'
 if bluetoothctl info "$ADDR" 2>/dev/null | grep -q 'Paired: yes'; then
-    systemctl restart cdremote 2>/dev/null
+    if [ -w "$CONF" ] && [ "$ADDR" != "${REMOTE_ADDR:-}" ]; then
+        if grep -q '^REMOTE_ADDR=' "$CONF"; then sed -i "s/^REMOTE_ADDR=.*/REMOTE_ADDR=$ADDR/" "$CONF"
+        else echo "REMOTE_ADDR=$ADDR" >> "$CONF"; fi
+        echo "Saved REMOTE_ADDR=$ADDR in $CONF"
+    fi
+    systemctl restart cdremote cdui 2>/dev/null
     echo
     echo "Paired. Press a button on the remote and watch:  journalctl -u cdremote -f"
 else
     echo
-    echo "Not paired. Log: /tmp/cdpair.log   (is the address right? 'bluetoothctl devices' while scanning shows it)"
+    echo "Not paired. Log: $LOG"
     exit 1
 fi

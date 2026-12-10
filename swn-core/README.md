@@ -15,17 +15,23 @@
 
 1. **Flash** *Raspberry Pi OS Lite (64-bit)* (Debian 13 "trixie") with Raspberry Pi Imager. In the Imager settings set the host name, create the user (`swn`, or another name), enable SSH, and set Wi-Fi if you are not using a cable.
 2. **Boot, log in over SSH**, and update: `sudo apt update && sudo apt full-upgrade -y && sudo reboot`
-3. **Copy the whole `swn-core` folder to the Pi**. `install.sh` must stay next to its `files/` folder.
-4. **Run it:**
+3. **Get the files onto the Pi**, for example:
    ```
-   cd swn-core
+   sudo apt install -y git
+   git clone https://github.com/stojnev/dwr-swn.git
+   ```
+   (or copy the whole `swn-core` folder over). `install.sh` must stay next to its `files/` folder.
+4. **Plug in** the SuperDrive and the USB audio device.
+5. **Run the installer:**
+   ```
+   cd dwr-swn/swn-core
    chmod +x install.sh
-   sudo ./install.sh --idle ../idle.png
+   sudo ./install.sh
    ```
-   Everything is installed and started. It ends with a self-check.
-5. **Pair the remote** (once): `sudo cdpair` – when it asks, hold **Back (<) and Volume Up** together for about 5 seconds.
-6. **Plug in** the SuperDrive and the USB audio device, push a disc in, open `http://<host name>.local/`.
-7. **Check:** `sudo cdcheck`
+   Everything is installed and started. It ends with a self-check; if the drive or the DAC was not plugged in, the FAILs about them are expected until they are. The idle screen uses `files/usr/local/share/cdui/idle.png`; to use your own picture instead, add `--idle /path/to/picture.png`.
+6. **Pair the remote** (once): `sudo cdpair` – when it asks, hold **Back (<) and Volume Up** together for about 5 seconds. It finds the remote by its name and saves its address; if it does not, pass the address: `sudo cdpair AA:BB:CC:DD:EE:FF`.
+7. **Push a disc in** and open `http://<host name>.local/`.
+8. **Check:** `sudo cdcheck`
 
 The installer can be run again at any time; it only changes what differs and keeps copies of replaced files in `/var/backups/swn-core/`.
 
@@ -36,7 +42,7 @@ Set by option or environment variable. The last used values are remembered in `/
 | Setting | Option | Default | Meaning |
 |---|---|---|---|
 | `CD_USER` | `--user` | `swn` | User that runs the web page and may eject without a password. |
-| `REMOTE_ADDR` | `--remote` | `60:BE:C4:18:43:90` | Bluetooth address of the Siri Remote (used by `cdpair` and `cdcheck`). |
+| `REMOTE_ADDR` | `--remote` | `60:BE:C4:18:43:90` | Bluetooth address of the Siri Remote (used by `cdpair`, `cdcheck` and the battery display). `cdpair` saves the address of the remote it pairs, so you rarely need to set it. |
 | `AUDIO_CARD` | `--card` | `auto` | DAC to use: `auto` = first USB audio card, or an ALSA card name to prefer (`aplay -l`, the word after `card N:`); if that card is missing, the first USB audio card is used. A DAC picked on the web page comes first. |
 | `BUTTON_GPIO` | `--gpio` | `17` | BCM number of the eject button. |
 | `RAM_MB` | `--ram` | `900` | RAM disk size. 900 MB holds about 89 minutes of CD audio. |

@@ -281,7 +281,9 @@ if [ -n "$STAGE" ]; then
 else
     udevadm control --reload
     systemctl daemon-reload
-    # mount (or resize) the RAM disk
+    # mount (or resize) the RAM disk; on a fresh Pi the folder does not exist yet
+    # (x-systemd.mkdir in fstab only creates it at boot)
+    mkdir -p /run/cdmem
     if mountpoint -q /run/cdmem; then mount -o remount /run/cdmem; else mount /run/cdmem; fi
     # wake the drive now if it is already plugged in
     if [ -e /dev/sr0 ]; then sg_raw /dev/sr0 EA 00 00 00 00 00 01 >/dev/null 2>&1 || true; fi
@@ -304,10 +306,12 @@ cat <<EOF
 Done.
 
 Next:
-  1. Pair the remote (once):        sudo cdpair
-  2. Open the page:                  http://$(hostname).local/   (or the Pi's IP address)
-  3. Plug in the SuperDrive and the Audio device, push an audio CD in.
-  4. Check everything any time:     sudo cdcheck
+  1. Plug in the SuperDrive and the USB audio device if they are not in yet
+     (FAILs above about the drive or the DAC are expected until then).
+  2. Pair the remote (once):        sudo cdpair
+  3. Open the page:                  http://$(hostname).local/   (or the Pi's IP address)
+  4. Push an audio CD in.
+  5. Check everything any time:     sudo cdcheck
 
 Not tested from scratch on a clean Pi.
 EOF
