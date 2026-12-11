@@ -42,7 +42,7 @@ Set by option or environment variable. The last used values are remembered in `/
 | Setting | Option | Default | Meaning |
 |---|---|---|---|
 | `CD_USER` | `--user` | `swn` | User that runs the web page and may eject without a password. |
-| `REMOTE_ADDR` | `--remote` | `60:BE:C4:18:43:90` | Bluetooth address of the Siri Remote (used by `cdpair`, `cdcheck` and the battery display). `cdpair` saves the address of the remote it pairs, so you rarely need to set it. |
+| `REMOTE_ADDR` | `--remote` | empty | Bluetooth address of the Siri Remote (used by `cdpair`, `cdcheck` and the battery display). Leave it empty: `sudo cdpair` finds the remote and saves its address. |
 | `AUDIO_CARD` | `--card` | `auto` | DAC to use: `auto` = first USB audio card, or an ALSA card name to prefer (`aplay -l`, the word after `card N:`); if that card is missing, the first USB audio card is used. A DAC picked on the web page comes first. |
 | `BUTTON_GPIO` | `--gpio` | `17` | BCM number of the eject button. |
 | `RAM_MB` | `--ram` | `900` | RAM disk size. 900 MB holds about 89 minutes of CD audio. |

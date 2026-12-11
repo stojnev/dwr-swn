@@ -97,6 +97,8 @@ if [ -n "${REMOTE_ADDR:-}" ]; then
     else
         warn "remote $REMOTE_ADDR not paired yet - run: sudo cdpair"
     fi
+else
+    warn "no remote paired yet - run: sudo cdpair"
 fi
 pgrep -x btmon >/dev/null && ok "btmon running (used by cdremote)" || warn "btmon not running (cdremote starts it)"
 

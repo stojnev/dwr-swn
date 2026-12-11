@@ -12,7 +12,8 @@
 #     CD_USER        --user NAME       Linux user that runs the web page and is
 #                                      allowed to eject.            [swn]
 #     REMOTE_ADDR    --remote AA:BB:.. Bluetooth address of the Siri Remote.
-#                                                         [60:BE:C4:18:43:90]
+#                                      Usually left empty: "sudo cdpair" finds
+#                                      the remote and saves its address. [empty]
 #     AUDIO_CARD     --card NAME|auto  DAC to use: "auto" = first USB audio
 #                                      card, or an ALSA card name to prefer
 #                                      ("aplay -l", the word after "card N:").
@@ -57,7 +58,7 @@ fi
 
 # ---- defaults ---------------------------------------------------------------
 : "${CD_USER:=swn}"
-: "${REMOTE_ADDR:=60:BE:C4:18:43:90}"
+: "${REMOTE_ADDR:=}"
 : "${AUDIO_CARD:=auto}"
 : "${BUTTON_GPIO:=17}"
 : "${RAM_MB:=900}"
@@ -86,7 +87,7 @@ done
 # ---- validate the settings (they end up inside scripts) ---------------------
 REMOTE_ADDR=$(printf '%s' "$REMOTE_ADDR" | tr 'a-f' 'A-F')
 [[ "$CD_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]            || die "CD_USER '$CD_USER' is not a valid Linux user name"
-[[ "$REMOTE_ADDR" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || die "REMOTE_ADDR '$REMOTE_ADDR' is not a Bluetooth address like 60:BE:C4:18:43:90"
+[ -z "$REMOTE_ADDR" ] || [[ "$REMOTE_ADDR" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || die "REMOTE_ADDR '$REMOTE_ADDR' is not a Bluetooth address like AA:BB:CC:DD:EE:FF"
 [[ "$AUDIO_CARD" =~ ^[A-Za-z0-9_.-]+$ ]]        || die "AUDIO_CARD '$AUDIO_CARD' has unexpected characters"
 [[ "$BUTTON_GPIO" =~ ^[0-9]{1,2}$ ]] && [ "$BUTTON_GPIO" -le 27 ] || die "BUTTON_GPIO must be a BCM number from 0 to 27"
 [[ "$RAM_MB" =~ ^[0-9]{3,4}$ ]] && [ "$RAM_MB" -ge 300 ]          || die "RAM_MB must be a number of at least 300"
@@ -118,7 +119,7 @@ CHANGED=0
 cat <<EOF
 CD memory player installer
   user ............ $CD_USER
-  remote address .. $REMOTE_ADDR
+  remote address .. ${REMOTE_ADDR:-(none yet - pair with: sudo cdpair)}
   DAC card ........ $AUDIO_CARD
   button GPIO ..... $BUTTON_GPIO
   RAM disk ........ ${RAM_MB} MB

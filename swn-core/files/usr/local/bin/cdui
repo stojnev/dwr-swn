@@ -403,10 +403,11 @@ def _remote_addr():
                 return ln.split("=", 1)[1].strip()
     except OSError:
         pass
-    return "60:BE:C4:18:43:90"
+    return ""                             # no remote paired yet (cdpair saves it and restarts cdui)
 
 
-REMOTE_PATH = "/org/bluez/hci0/dev_" + _remote_addr().replace(":", "_")
+REMOTE_ADDR = _remote_addr()
+REMOTE_PATH = "/org/bluez/hci0/dev_" + REMOTE_ADDR.replace(":", "_")
 REMOTE_FILE = os.path.join(os.environ.get("STATE_DIRECTORY", "/tmp"), "remote-battery")
 REMOTE_EVERY = 15          # seconds between battery checks
 REMOTE = {"battery": None, "connected": False}
@@ -423,6 +424,8 @@ def _busctl(iface, prop):
 
 
 def remote_loop():
+    if not REMOTE_ADDR:                   # nothing to watch: the battery stays hidden
+        return
     try:                                  # last known value survives restarts and reboots
         v = int(open(REMOTE_FILE).read().strip())
         if 0 <= v <= 100:
